@@ -2901,7 +2901,16 @@ const Confirm = {
 
   // 확정량 입력에서 삭제할 때 재고수불대장에서도 지울지 묻는다 (확인 = 함께 삭제, 취소 = 재고수불대장에는 그대로 남김)
   askLedgerDelete(n) {
-    return confirm(`재고수불대장에서도 ${n > 1 ? `해당 ${n}건을 ` : '이 건을 '}삭제할까요?\n\n[확인] 재고수불대장에서도 삭제\n[취소] 확정량 입력에서만 삭제하고, 재고수불대장에는 데이터를 남김`);
+    return Confirm.decide('재고수불대장·물류관리에도 반영할까요?', `${n > 1 ? `선택한 ${n}건을` : '이 건을'} <b>재고수불대장·물류관리에서도 삭제</b>할까요?<br><span class="hint">예 = 함께 삭제 / 아니오 = 확정량 입력에서만 삭제하고 재고수불대장에는 남김</span>`);
+  },
+  // 예/아니오로 결정을 받는다 (확정할 내용을 본문에 그대로 보여 준다). 열려 있는 입력창 위에 따로 뜬다
+  decide(title, html) {
+    return new Promise(res => {
+      const el = document.createElement('div'); el.className = 'overlay'; el.style.zIndex = 300;
+      el.innerHTML = `<div class="modal" style="max-width:460px"><h2 class="mb12">${title}</h2><div class="mb12" style="line-height:1.7">${html}</div><div class="row" style="justify-content:flex-end"><button type="button" class="btn light" data-a="0">아니오</button><button type="button" class="btn ok" data-a="1">예</button></div></div>`;
+      el.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (!b) return; el.remove(); res(b.dataset.a === '1'); });
+      document.body.appendChild(el);
+    });
   },
 
   async remove(id) {
@@ -2909,7 +2918,7 @@ const Confirm = {
     const r = Hist.byId.get(id); if (!r) return;
     const lr = Confirm.ledgerRow(id);
     if (!confirm(`${r.delDate ? D.short(r.delDate) : ''} ${r.unit} · ${r.name} 행을 확정량 입력(자동화시스템 시트)에서 삭제합니다.\n되돌릴 수 없습니다. 계속할까요?`)) return;
-    const delLedger = !!lr && Confirm.askLedgerDelete(1);   // 재고수불대장에도 같은 건이 있으면 함께 지울지 묻는다
+    const delLedger = !!lr && await Confirm.askLedgerDelete(1);   // 재고수불대장에도 같은 건이 있으면 함께 지울지 묻는다
     Busy.start('삭제 중입니다' + (delLedger ? ' (구글시트 2곳 동시 반영)' : ''));
     try {
       const res = await Api.post('ledger', { action: 'planDelete', refs: [{ id: r.id, src: r.src, row: r.row, name: r.name }], ledgerOps: delLedger ? [{ op: 'delete', id, sheet: lr.sheet, name: lr.name, row: lr.row }] : [] });
@@ -2930,7 +2939,7 @@ const Confirm = {
       .filter(Boolean).sort((a, b) => a.sheet === b.sheet ? b.row - a.row : a.sheet.localeCompare(b.sheet));   // 아래 행부터 지워야 행 번호가 밀리지 않는다
     const preview = recs.slice(0, 5).map(r => `${r.delDate ? D.short(r.delDate) : ''} ${r.unit} ${r.name}`).join('\n') + (recs.length > 5 ? `\n… 외 ${recs.length - 5}건` : '');
     if (!confirm(`선택한 ${recs.length}건을 확정량 입력(자동화시스템 시트)에서 삭제합니다.\n\n${preview}\n\n되돌릴 수 없습니다. 계속할까요?`)) return;
-    const ledgerOps = ledgerAll.length && Confirm.askLedgerDelete(ledgerAll.length) ? ledgerAll : [];
+    const ledgerOps = ledgerAll.length && (await Confirm.askLedgerDelete(ledgerAll.length)) ? ledgerAll : [];
     Busy.start(`${recs.length}건 삭제 중입니다` + (ledgerOps.length ? ' (구글시트 2곳 동시 반영)' : ''));
     try {
       const res = await Api.post('ledger', { action: 'planDelete', refs: recs.map(r => ({ id: r.id, src: r.src, row: r.row, name: r.name })), ledgerOps });
@@ -2966,18 +2975,17 @@ const Confirm = {
     Confirm.addCore({ del, unit, name, cat: $('cfCat').value.trim(), qty, lp, status: '출고확정' });
   },
   // 예정 없던 납품을 확정량 입력(자동화시스템 시트)과 재고수불대장에 함께 넣는다. 확정량 입력 [+ 행 추가]와 재고수불대장 팝업이 함께 쓴다
-  async addCore({ del, unit, name, cat, qty, lp, status, note }) {
+  async addCore({ del, unit, name, cat, qty, lp, status, samp }) {
     if (NON_SALE.test(unit)) { toast(NON_SALE_MSG, 6000); return false; }
     const p = Names.product(name); if (!cat) cat = (p && p.category) || '';
     const kg = p && p.pack ? Math.round(qty * p.pack * 100) / 100 : qty;
     const id = `WEB${Date.now()}${Math.floor(Math.random() * 90 + 10)}`;
-    const ledgerOps = lp ? [{ op: 'insert', sheet: lp.sheet, name: lp.name, id, status, sorted: true, fields: { outDate: del, outMain: qty, outSample: Predict.sample(lp, name), unit, ...(note ? { note } : {}) } }] : [];
+    const ledgerOps = lp ? [{ op: 'insert', sheet: lp.sheet, name: lp.name, id, status, sorted: true, fields: { outDate: del, outMain: qty, outSample: samp != null ? samp : Predict.sample(lp, name), unit } }] : [];
     Busy.start('행 추가 중입니다 (구글시트 2곳 동시 반영)');
     try {
       const res = await Api.post('ledger', { action: 'planSave', rows: [{ values: [id, del, cat, name, qty, kg, '', '', '', unit, '', '', '', App.prefs.unitType[name] || 'kg', ''], confEa: qty, confKg: kg }], ledgerOps });   // 예정량을 따로 입력하지 않은 행 추가는 예정량 = 확정량
-      if (note) await Api.post('ledger', { action: 'confirmSave', updates: [{ id, delDate: del, mealDate: '', unit, name, confQty: qty, confQtyKg: kg, note }], ledgerOps: [] });   // 사유는 확정량 입력 비고에 적는다
       Confirm.closeModal();
-      const rec = { id, src: 'plan', delDate: del, mealDate: '', cat, name, unit, note: note || '', planEa: qty, planKg: kg, confEa: qty, confKg: kg, price: p?.price || null, unitType: App.prefs.unitType[name] || 'kg', simple: null };
+      const rec = { id, src: 'plan', delDate: del, mealDate: '', cat, name, unit, note: '', planEa: qty, planKg: kg, confEa: qty, confKg: kg, price: p?.price || null, unitType: App.prefs.unitType[name] || 'kg', simple: null };
       Hist.derive(rec); Hist.records.push(rec); Hist.reindex(); Confirm.render();
       Confirm.sync(res); Logi.stale.add('out'); if (App.tab === 'logistics') Logi.renderOut(true);
       toast(res.ledger.failed ? `행 추가. 재고수불대장 반영 실패: ${res.ledger.reasons.join(' / ')}` : '추가했습니다 (확정량 입력·재고수불대장 반영 완료)', 5000);
@@ -3601,7 +3609,7 @@ const Ledger = {
       <div class="row between mb12"><h2>확정량 입력에도 추가할까요?</h2><button class="btn light sm" onclick="Confirm.closeModal()">닫기</button></div>
       <div class="mb12"><b>${esc(x.p.name)}</b> ${D.short(x.date)} 출고 ${fmtN(x.qty)}개 <span class="hint">(사유: ${esc(x.why)})</span></div>
       <div class="hint mb12">· <b>실제 납품</b>이면 부대를 입력하고 [확정량 입력에도 추가]를 누르세요. 매출·확정량에 잡힙니다.<br>· 실재고 맞춤·불량·샘플처럼 <b>납품이 아니면</b> [재고수불대장에만]을 누르세요. 매출에 잡히지 않습니다.</div>
-      <div style="display:grid;grid-template-columns:70px 1fr;gap:10px;align-items:center"><label>부대</label><span class="ac-wrap"><input type="text" id="caUnit" autocomplete="off" placeholder="실제 납품일 때만 입력" style="width:100%"><span class="ac-list"></span></span></div>
+      <div style="display:grid;grid-template-columns:70px 1fr;gap:10px;align-items:center"><label>부대</label><span class="ac-wrap"><input type="text" id="caUnit" autocomplete="off" placeholder="실제 납품일 때만 입력" style="width:100%"><span class="ac-list"></span></span><label>샘플</label><input type="text" data-num id="caSamp" placeholder="자동 (0 = 샘플 없음)" style="width:160px"></div>
       <div class="row mt12" style="justify-content:flex-end"><button class="btn light" onclick="Ledger.confirmAddGo(false)">재고수불대장에만</button><button class="btn ok" onclick="Ledger.confirmAddGo(true)">확정량 입력에도 추가</button></div></div></div>`;
     AC.bind($('caUnit'), AC.units);
   },
@@ -3615,8 +3623,15 @@ const Ledger = {
     }
     const unit = Names.matchUnit($('caUnit').value);
     if (!unit) return toast('부대를 입력하세요 (납품한 부대)');
-    const ok = await Confirm.addCore({ del: x.date, unit, name: x.p.product ? x.p.product.name : x.p.name, cat: '', qty: x.qty, lp: x.p, status: x.date <= D.today() ? '출고완료' : '출고확정' });
-    if (ok) Ledger.resetAdjForm();
+    const samp = num($('caSamp').value), status = x.date <= D.today() ? '출고완료' : '출고확정';
+    const known = Names.unitMap.has(normUnit(unit.replace(/\(.*$/, '').trim()));
+    if (!NON_SALE.test(unit) && (known || await Confirm.decide('확정량 입력에 추가할까요?', `<b>${esc(unit)}</b>은(는) 부대정보에 없는 납품지입니다.<br>확정량 입력(매출)에도 추가할까요?<br><span class="hint">예 = 확정량 입력·재고수불대장·물류관리에 모두 추가 / 아니오 = 재고수불대장에만 추가</span>`))) {
+      if (await Confirm.addCore({ del: x.date, unit, name: x.p.product ? x.p.product.name : x.p.name, cat: '', qty: x.qty, lp: x.p, status, samp })) Ledger.resetAdjForm();
+      return;
+    }
+    Confirm.closeModal();
+    const res = await Ledger.saveOps([{ op: 'insert', sheet: x.p.sheet, name: x.p.name, company: x.p.company, status, sorted: true, fields: { outDate: x.date, outMain: x.qty, ...(samp > 0 ? { outSample: samp } : {}), unit } }], `${unit} 출고를 재고수불대장에만 추가했습니다 (확정량·매출 영향 없음)`);
+    if (res) Ledger.resetAdjForm();
   },
   /* --- 엑셀 다운로드 --- */
   async exportDetail() {
@@ -4492,22 +4507,23 @@ const Logi = {
       <label>납품지</label><span class="ac-wrap"><input type="text" id="aoUnit" autocomplete="off" placeholder="부대·병원 등 출고처" style="width:100%"><span class="ac-list"></span></span>
       <label>출고일</label><span id="aoDate"></span>
       <label>출고 수량</label><input type="text" data-num id="aoQty" style="width:140px">
-      <div class="hint" style="grid-column:1/-1">부대정보에 있는 납품지는 확정량 입력에도 함께 추가됩니다.<br>부대정보에 없는 납품지는 추가 여부를 묻고, 추가하지 않으면 재고수불대장에만 적용됩니다.</div>
+      <label>샘플</label><input type="text" data-num id="aoSamp" placeholder="자동" style="width:140px">
+      <div class="hint" style="grid-column:1/-1">부대정보에 있는 납품지는 확정량 입력에도 함께 추가됩니다.<br>부대정보에 없는 납품지는 추가 여부를 묻습니다 (아니오 = 재고수불대장에만).<br>샘플은 비우면 자동(1kg 이하 제품 1개), <b>0을 입력하면 샘플 없음</b>으로 들어갑니다.</div>
 `, Logi.saveAddOut);
     DF.mount($('aoDate'), 'ao-date', D.today());
     AC.bind($('aoName'), AC.products); AC.bind($('aoUnit'), AC.units);
   },
   async saveAddOut() {
-    const name = $('aoName').value.trim(), unit = Names.matchUnit($('aoUnit').value), date = DF.get(document.querySelector('.ao-date')) || D.today(), qty = num($('aoQty').value);
+    const name = $('aoName').value.trim(), unit = Names.matchUnit($('aoUnit').value), date = DF.get(document.querySelector('.ao-date')) || D.today(), qty = num($('aoQty').value), samp = num($('aoSamp').value);
     if (!name || !unit || !(qty > 0)) return toast('품명·납품지·출고 수량을 입력하세요');
     const lp = LedgerData.forProduct(name).filter(p => p.type === 'standard').sort((a, b) => b.rows.length - a.rows.length)[0];
     if (!lp) return toast(`재고수불대장에서 '${name}' 품목을 찾지 못했습니다. 품명을 확인하세요`);
     const status = date <= D.today() ? '출고완료' : '출고확정';
     const known = Names.unitMap.has(normUnit(unit.replace(/\(.*$/, '').trim()));
-    if (!NON_SALE.test(unit) && (known || confirm(`'${unit}'은(는) 부대정보에 없는 납품지입니다.\n확정량 입력(매출)에도 추가할까요?\n\n[확인] 확정량 입력에도 추가\n[취소] 재고수불대장에만 적용`))) {
-      return Confirm.addCore({ del: date, unit, name: lp.product ? lp.product.name : name, cat: '', qty, lp, status });
+    if (!NON_SALE.test(unit) && (known || await Confirm.decide('확정량 입력에 추가할까요?', `<b>${esc(unit)}</b>은(는) 부대정보에 없는 납품지입니다.<br>확정량 입력(매출)에도 추가할까요?<br><span class="hint">예 = 확정량 입력·재고수불대장·물류관리에 모두 추가 / 아니오 = 재고수불대장에만 추가</span>`))) {
+      return Confirm.addCore({ del: date, unit, name: lp.product ? lp.product.name : name, cat: '', qty, lp, status, samp });
     }
-    if (await Logi.post([{ op: 'insert', sheet: lp.sheet, name: lp.name, company: lp.company, status, sorted: true, fields: { outDate: date, outMain: qty, unit } }], `${unit} 출고 ${fmtN(qty)}개를 재고수불대장에만 넣었습니다`)) { Confirm.closeModal(); Logi.stale.add('out'); Logi.renderOut(true); Logi.renderToday(); }
+    if (await Logi.post([{ op: 'insert', sheet: lp.sheet, name: lp.name, company: lp.company, status, sorted: true, fields: { outDate: date, outMain: qty, ...(samp > 0 ? { outSample: samp } : {}), unit } }], `${unit} 출고 ${fmtN(qty)}개를 재고수불대장에만 넣었습니다`)) { Confirm.closeModal(); Logi.stale.add('out'); Logi.renderOut(true); Logi.renderToday(); }
   },
   // 납품기한 초과 탭: 납품기한이 지난 재고를 소비기한별로 보여 주고, 바로 출고처리한다 (그 소비기한 수량만 줄어든다)
   expRows: [],
