@@ -3407,7 +3407,7 @@ const Ledger = {
       $('ldHead').innerHTML = Ledger.HEAD;
       const phs = window.matchMedia('(max-width:760px)').matches, mds = iso => iso ? (phs ? `${iso.slice(5, 7)}.${iso.slice(8)}` : `${iso.slice(2, 4)}년 ${+iso.slice(5, 7)}월 ${+iso.slice(8)}일`) : '';
       const rows = p.rows.filter(o => (!from || o.outDate >= from) && (!to || o.outDate <= to)).map((o, i) => [o, i]).sort((a, b) => String(a[0].outDate || '').localeCompare(String(b[0].outDate || '')) || a[1] - b[1]).map(a => a[0]);
-      $('ldBody').innerHTML = rows.map(o => `<tr><td>${esc(o.company || p.company)}</td><td style="text-align:left">${esc(o.name)}</td><td></td><td></td><td></td><td>${mds(o.outDate)}</td><td class="num">${fmtN(o.outTotal)}</td><td class="num">${fmtN(o.outMain)}</td><td class="num">${o.outSample ? fmtN(o.outSample) : ''}</td><td>${esc(o.unit)}</td><td></td><td></td><td></td></tr>`).join('') || '<tr><td colspan="13" class="empty">기간 내 내역 없음</td></tr>';
+      $('ldBody').innerHTML = rows.map(o => `<tr><td>${esc(o.company || p.company)}</td><td style="text-align:left">${esc(o.name)}</td><td></td><td></td><td></td><td>${mds(o.outDate)}</td><td class="num">${fmtN(o.outTotal)}</td><td class="num">${fmtN(o.outMain)}</td><td class="num">${o.outSample ? fmtN(o.outSample) : ''}</td><td>${esc(o.unit || (Hist.byId.get(o.id) || {}).unit || '')}</td><td></td><td></td><td></td></tr>`).join('') || '<tr><td colspan="13" class="empty">기간 내 내역 없음</td></tr>';
       return;
     }
     // 입력·수정 중에도 보이는 재고 현황 (오늘 기준, 예정 입출고는 따로 표시)
