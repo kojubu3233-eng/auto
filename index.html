@@ -3406,8 +3406,13 @@ const Ledger = {
       // 범용제품(고춧가루 등): 일반 재고수불대장과 같은 모양으로 보여 주고, 납품일 오름차순으로 정렬한다
       $('ldHead').innerHTML = Ledger.HEAD;
       const phs = window.matchMedia('(max-width:760px)').matches, mds = iso => iso ? (phs ? `${iso.slice(5, 7)}.${iso.slice(8)}` : `${iso.slice(2, 4)}년 ${+iso.slice(5, 7)}월 ${+iso.slice(8)}일`) : '';
+      const hu = o => o.unit || (Hist.byId.get(o.id) || {}).unit || '';   // 시트 부대칸이 비어 있으면 같은 ID의 확정량 입력 부대를 보여 준다
       const rows = p.rows.filter(o => (!from || o.outDate >= from) && (!to || o.outDate <= to)).map((o, i) => [o, i]).sort((a, b) => String(a[0].outDate || '').localeCompare(String(b[0].outDate || '')) || a[1] - b[1]).map(a => a[0]);
-      $('ldBody').innerHTML = rows.map(o => `<tr><td>${esc(o.company || p.company)}</td><td style="text-align:left">${esc(o.name)}</td><td></td><td></td><td></td><td>${mds(o.outDate)}</td><td class="num">${fmtN(o.outTotal)}</td><td class="num">${fmtN(o.outMain)}</td><td class="num">${o.outSample ? fmtN(o.outSample) : ''}</td><td>${esc(o.unit || (Hist.byId.get(o.id) || {}).unit || '')}</td><td></td><td></td><td></td></tr>`).join('') || '<tr><td colspan="13" class="empty">기간 내 내역 없음</td></tr>';
+      Ledger.shown = rows.map(o => ({ o, run: '', counted: false }));   // 줄을 누르면 수정 (샘플·부대)
+      $('ldBody').innerHTML = rows.map((o, i) => {
+        const tr = `<tr data-i="${i}" style="cursor:pointer"><td>${esc(o.company || p.company)}</td><td style="text-align:left">${esc(o.name)}</td><td></td><td></td><td></td><td>${mds(o.outDate)}</td><td class="num">${fmtN(o.outTotal)}</td><td class="num">${fmtN(o.outMain)}</td><td class="num">${o.outSample ? fmtN(o.outSample) : ''}</td><td>${esc(hu(o))}</td><td></td><td></td><td></td></tr>`;
+        return Ledger.editing === o ? tr + `<tr class="edit-row" data-i="${i}" data-edit="1"><td colspan="5" style="text-align:right">수정</td><td>${mds(o.outDate)}</td><td class="num">${fmtN(o.outTotal)}</td><td class="num">${fmtN(o.outMain)}</td><td><input type="text" data-num class="e-outSample num" value="${o.outSample || ''}" style="width:56px"></td><td><input type="text" class="e-unit" value="${esc(hu(o))}" style="width:100%;min-width:110px;box-sizing:border-box" placeholder="부대"></td><td colspan="3"><button type="button" class="btn sm ok" data-act="save">저장</button> <button type="button" class="btn sm light" data-act="cancel">취소</button></td></tr>` : tr;
+      }).join('') || '<tr><td colspan="13" class="empty">기간 내 내역 없음</td></tr>';
       return;
     }
     // 입력·수정 중에도 보이는 재고 현황 (오늘 기준, 예정 입출고는 따로 표시)
