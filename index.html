@@ -1621,6 +1621,9 @@ const inRowsOf = p => p.lotRows && p.lotRows.length ? p.rows.concat(p.lotRows) :
 const inEntries = p => { const t = D.today(), out = []; p.rows.forEach(o => { if (o.inQty && ACTUAL_IN.has(o.inSt)) out.push(o); (p.lotRows || []).forEach(l => { if (l.synth === o && ACTUAL_IN.has(l.inSt) && !(l.inDate > t)) out.push(l); }); }); return out; };
 const ACTUAL_OUT = { has: () => true };
 const EXPIRED_UNIT = '납품기한 초과';
+// 부대가 아닌 곳으로 나가는 출고(로스·샘플·납품기한/소비기한 경과·파손·재고조정 등)는 매출이 아니므로 확정량 입력에는 넣지 않는다 (재고수불대장에만 기록)
+const NON_SALE = /로스|샘플|재고조정|(납품|소비)\s*기한|소비가한|재고처리|폐기|이유불명|파손|터짐|재출고|재납품|납품실수|진공풀림|납품불가|홍보|영업기타|영업출고|과납품|지원물량|미생물검사|실험용|학교|반품|누락/;
+const NON_SALE_MSG = '로스·샘플·납품기한/소비기한 경과처럼 부대가 아닌 곳으로 나가는 출고는 확정량 입력에 추가할 수 없습니다.\n재고수불대장에서 처리하세요';
 const EXPIRED_OUT = '납품기한 초과출고';   // 물류관리 납품기한 초과 탭에서 실제로 출고처리한 줄의 부대칸 표시
 const isExp = o => String(o.unit || '').startsWith(EXPIRED_UNIT);
 const isExpOut = o => String(o.unit || '').startsWith(EXPIRED_OUT);
@@ -2957,12 +2960,14 @@ const Confirm = {
   async saveAdd() {
     const del = DF.get(document.querySelector('.cf-del')), unit = Names.matchUnit($('cfUnit').value), name = $('cfName').value.trim(), qty = num($('cfQty').value);
     if (!del || !unit || !name || !(qty > 0)) return toast('납품일·부대·품명·확정량을 모두 입력하세요');
+    if (NON_SALE.test(unit)) return toast(NON_SALE_MSG, 6000);
     const lp = LedgerData.forProduct(name).sort((a, b) => b.rows.length - a.rows.length)[0];
     if (!lp && !confirm(`재고수불대장에서 '${name}' 품목을 찾지 못했습니다.\n확정량 입력에만 추가할까요?`)) return;
     Confirm.addCore({ del, unit, name, cat: $('cfCat').value.trim(), qty, lp, status: '출고확정' });
   },
   // 예정 없던 납품을 확정량 입력(자동화시스템 시트)과 재고수불대장에 함께 넣는다. 확정량 입력 [+ 행 추가]와 재고수불대장 팝업이 함께 쓴다
   async addCore({ del, unit, name, cat, qty, lp, status, note }) {
+    if (NON_SALE.test(unit)) { toast(NON_SALE_MSG, 6000); return false; }
     const p = Names.product(name); if (!cat) cat = (p && p.category) || '';
     const kg = p && p.pack ? Math.round(qty * p.pack * 100) / 100 : qty;
     const id = `WEB${Date.now()}${Math.floor(Math.random() * 90 + 10)}`;
@@ -4499,7 +4504,7 @@ const Logi = {
     if (!lp) return toast(`재고수불대장에서 '${name}' 품목을 찾지 못했습니다. 품명을 확인하세요`);
     const status = date <= D.today() ? '출고완료' : '출고확정';
     const known = Names.unitMap.has(normUnit(unit.replace(/\(.*$/, '').trim()));
-    if (known || confirm(`'${unit}'은(는) 부대정보에 없는 납품지입니다.\n확정량 입력(매출)에도 추가할까요?\n\n[확인] 확정량 입력에도 추가\n[취소] 재고수불대장에만 적용`)) {
+    if (!NON_SALE.test(unit) && (known || confirm(`'${unit}'은(는) 부대정보에 없는 납품지입니다.\n확정량 입력(매출)에도 추가할까요?\n\n[확인] 확정량 입력에도 추가\n[취소] 재고수불대장에만 적용`))) {
       return Confirm.addCore({ del: date, unit, name: lp.product ? lp.product.name : name, cat: '', qty, lp, status });
     }
     if (await Logi.post([{ op: 'insert', sheet: lp.sheet, name: lp.name, company: lp.company, status, sorted: true, fields: { outDate: date, outMain: qty, unit } }], `${unit} 출고 ${fmtN(qty)}개를 재고수불대장에만 넣었습니다`)) { Confirm.closeModal(); Logi.stale.add('out'); Logi.renderOut(true); Logi.renderToday(); }
