@@ -3123,12 +3123,12 @@ const Zone = {
     $('zoneSummary').textContent = `${list.length.toLocaleString()}건${list.length > 800 ? ' (화면에는 800건까지 표시, 엑셀에는 전부 담깁니다)' : ''}${Confirm.dirty.size ? ` · 확정량 미저장 ${Confirm.dirty.size}건은 저장 후 반영됩니다` : ''}${un.size ? ` · 지역·창고 미지정 부대: ${[...un].slice(0, 5).join(', ')}${un.size > 5 ? ' 외' : ''} (부대별정보 시트 D·E열에 입력)` : ''}`;
   },
   // 물류사 거래명세서(월 물류비): 부대별 출고 kg × 단가(일반 300원, 두부 350원) + 식용유는 캔 수 × 900원 + 세액 10%. 양식은 JIB 거래명세서와 같다
-  // 아인병원·프레쉬쿡 등 부대가 아닌 곳은 넣지 않고(부대정보에 없는 부대는 넣고 알려 준다), '7급양대(품평회)'처럼 괄호가 붙은 이름은 본 부대에 합친다
+  // 부대별정보에 없는 곳(아인병원 등)은 제외하고, '7급양대(품평회)'처럼 괄호가 붙은 이름은 본 부대에 합친다
   fee: { gen: 300, tofu: 350, oil: 900 },
   supplier: { regNo: '5 6 0 - 3 1 - 0 0 5 4 4 ', name: 'J.I.B물류', ceo: '백종인', addr: '경기도 양주시 옥정서로 130 902동 1402호', kind: '운수업', item: '화물운송', tel: '010-6345-8712', buyer: '㈜코주부씨엔에프' },
   async exportInvoice() {
-    const all = Zone.filtered(Zone.base()), key = u => String(u).replace(/\(.*\)/, '').trim(), list = all.filter(x => !NON_MILITARY.test(x.r.unit || '') && !Zone.skipNote.test(x.r.note || ''));
-    list.forEach(x => Hist.fixKg(x.r)); const unmapped = [...new Set(list.filter(x => !Zone.map.has(normUnit(key(x.r.unit)))).map(x => key(x.r.unit)))];
+    const all = Zone.filtered(Zone.base()), key = u => String(u).replace(/\(.*\)/, '').trim(), list = all.filter(x => Zone.map.has(normUnit(key(x.r.unit))) && !Zone.skipNote.test(x.r.note || ''));
+    list.forEach(x => Hist.fixKg(x.r));
     if (!list.length) return toast('내보낼 데이터가 없습니다');
     const skipped = all.length - list.length;
     await loadExcel();
@@ -3201,7 +3201,7 @@ const Zone = {
     for (let c = 0; c < NC; c++) { const k = cell(0, c); k.border = { ...k.border, bottom: med }; const z = cell(tot + 2, c); z.border = { ...z.border, bottom: med }; }
     ws.pageSetup = { paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0, horizontalCentered: true, margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.5, header: 0.3, footer: 0.3 } };
     await downloadWorkbook(wb, `JIB물류비_거래명세서_${ym}.xlsx`);
-    if (skipped || unmapped.length) toast(`거래명세서에서 ${skipped}건 제외 (아인병원 등 부대가 아닌 곳)${unmapped.length ? ` · 부대정보에 없는 부대 포함: ${unmapped.join(', ')}` : ''}`, 6000);
+    if (skipped) toast(`거래명세서에서 ${skipped}건 제외 (부대별정보에 없는 곳·용차·직납)`, 6000);
   },
   async exportExcel() {
     const list = Zone.filtered(Zone.base()); if (!list.length) return toast('내보낼 데이터가 없습니다');
