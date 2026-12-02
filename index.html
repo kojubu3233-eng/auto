@@ -1376,7 +1376,8 @@ const Names = {
     Names.units = units || []; Names.unitMap = new Map(Names.units.map(u => [u.name, u]));
     Names.cache = new Map();
   },
-  product: name => Names.byName.get(Names.norm(name)) || null,
+  // 품목정보 이름이 정확히 같거나, 별칭(예: 콩두부 → 콩두부(푸드라인))이 한 품목에만 걸리면 그 품목
+  product: name => { const k = Names.norm(name), a = Names.aliasIdx.get(k); return Names.byName.get(k) || (a && a.length === 1 ? a[0] : null); },
   // 품명 비교용 특징(정규화 문자열·괄호 분리 토큰·용량 표기·구분 단어 포함 여부)을 한 번만 계산해 둔다
   feat(s) {
     const n = Names.norm(s), a = n.replace(/[()]/g, '');
