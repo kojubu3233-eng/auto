@@ -3513,6 +3513,7 @@ const Ledger = {
     let kd = ''; shown.forEach(x => { kd = x.o.outDate || x.o.inDate || kd; x.k = kd; });
     shown.sort((a, b) => a.k.localeCompare(b.k));
     // 재고 칸은 시트에 입력한 줄 순서로 쌓인 값이라 납품일 순으로 보면 어긋난다 → 실제 입고·출고가 일어난 날짜 순서(같은 날은 입고 먼저)로 다시 계산해 보여 준다
+    const srcMap = Ledger.source(p);
     const run = Ledger.reflow(p);
     if (run) { shown.forEach(x => { if (run.has(x.o)) x.run = run.get(x.o); }); if (from) { carry = ''; p.rows.forEach(o => { const d = dateOf(o); if (d && d < from && run.has(o)) carry = run.get(o); }); } }
     const ph = window.matchMedia('(max-width:760px)').matches;   // 휴대폰: 날짜를 짧게 (년도는 '2026년' 구분 줄에 나온다)
@@ -3524,14 +3525,17 @@ const Ledger = {
       const decide = (((PLAN_IN.has(o.inSt) && !PEND_OUT.has(o.status)) && o.inDate && o.inQty) || (o.canDecide && o.inDate && o.inQty)) ? ` <label class="dec-cb"><input type="checkbox" data-dec="1"${o.inSt === '입고결정' ? ' checked' : ''}> 입고결정</label>` : '';
       return s ? `<span class="tag ${tag}">${s.replace(/^(입고|출고)/, '')}</span>${decide}` : '<span class="hint">기존</span>';
     };
+    const srcOf = o => o.outTotal ? (srcMap.get(o) || []) : [];
+    const srcIn = o => srcOf(o).map(l => `<div class="hint" title="이 출고가 나간 입고분">${md(l.d)}${srcOf(o).length > 1 ? ' (' + fmtN(l.q) + ')' : ''}</div>`).join('');
+    const srcExp = o => srcOf(o).map(l => `<div class="hint">${l.e ? xs(l.e) : '미입력'}</div>`).join('');
     const rowHtml = (item, i) => {
       const { o, run, counted } = item;
       const { soon } = Ledger.lotInfo(p, o, today, days);
       const gone = !!o.inQty && ACTUAL_IN.has(o.inSt) && !(p.lots || []).some(l => l.row === o);   // 입고 후 재고가 모두 나간 줄
       const cls = (o.isOut && !o.isIn ? STATUS_CLASS[o.status] || '' : '') + '';
       const inNote = o.note ? `<div class="hint">${esc(o.note)}</div>` : '';
-      const html = `<tr class="${cls}" data-i="${i}" style="cursor:pointer"><td>${esc(o.company || p.company)}</td><td style="text-align:left">${esc(o.name)}</td><td>${md(o.inDate)}${o.lotsArr ? o.lotsArr.slice(1).map(l => `<div>${md(l.d)}</div>`).join('') : ''}${inNote}</td><td class="num ${o.inQty && PLAN_IN.has(o.inSt) ? 'c-plan' : ''}">${o.inQty ? fmtN(o.inQty) : ''}${o.lotsArr ? o.lotsArr.slice(1).map(l => `<div>${fmtN(l.q)}</div>`).join('') : ''}</td>
-        <td class="lexp-wrap">${!o.inQty ? '' : (gone ? `<span class="lexp-gone lexp-click" title="재고가 모두 나간 건입니다. 누르면 소비기한을 수정할 수 있습니다">${o.expiry ? xs(o.expiry) : '미입력'}</span>` : o.expiry ? `<span class="lexp-view">${xs(o.expiry)} <button class="btn light lexp-edit" style="padding:0 6px;font-size:11px" title="물류에서 잘못 입력한 경우에만 수정">수정</button></span>` : DF.html('lexp', '', 'future')) + (o.lotsArr ? o.lotsArr.slice(1).map((l, k) => `<div class="lexp-lot" data-k="${k}">${l.e ? `<span class="lexp-view">${xs(l.e)} <button class="btn light lexp-edit" style="padding:0 6px;font-size:11px" title="물류에서 잘못 입력한 경우에만 수정">수정</button></span>` : DF.html('lexp', '', 'future')}</div>`).join('') : '')}</td><td>${md(o.outDate)}</td><td class="num">${o.outTotal ? fmtN(o.outTotal) : ''}</td><td class="num">${o.outMain ? fmtN(o.outMain) : ''}</td><td class="num">${o.outSample ? fmtN(o.outSample) : ''}</td>
+      const html = `<tr class="${cls}" data-i="${i}" style="cursor:pointer"><td>${esc(o.company || p.company)}</td><td style="text-align:left">${esc(o.name)}</td><td>${o.inQty ? md(o.inDate) : srcIn(o)}${o.lotsArr ? o.lotsArr.slice(1).map(l => `<div>${md(l.d)}</div>`).join('') : ''}${inNote}</td><td class="num ${o.inQty && PLAN_IN.has(o.inSt) ? 'c-plan' : ''}">${o.inQty ? fmtN(o.inQty) : ''}${o.lotsArr ? o.lotsArr.slice(1).map(l => `<div>${fmtN(l.q)}</div>`).join('') : ''}</td>
+        <td class="lexp-wrap">${!o.inQty ? srcExp(o) : (gone ? `<span class="lexp-gone lexp-click" title="재고가 모두 나간 건입니다. 누르면 소비기한을 수정할 수 있습니다">${o.expiry ? xs(o.expiry) : '미입력'}</span>` : o.expiry ? `<span class="lexp-view">${xs(o.expiry)} <button class="btn light lexp-edit" style="padding:0 6px;font-size:11px" title="물류에서 잘못 입력한 경우에만 수정">수정</button></span>` : DF.html('lexp', '', 'future')) + (o.lotsArr ? o.lotsArr.slice(1).map((l, k) => `<div class="lexp-lot" data-k="${k}">${l.e ? `<span class="lexp-view">${xs(l.e)} <button class="btn light lexp-edit" style="padding:0 6px;font-size:11px" title="물류에서 잘못 입력한 경우에만 수정">수정</button></span>` : DF.html('lexp', '', 'future')}</div>`).join('') : '')}</td><td>${md(o.outDate)}</td><td class="num">${o.outTotal ? fmtN(o.outTotal) : ''}</td><td class="num">${o.outMain ? fmtN(o.outMain) : ''}</td><td class="num">${o.outSample ? fmtN(o.outSample) : ''}</td>
         <td>${esc(o.unit)}</td><td class="num"${soon ? ' data-soon="1"' : ''}><b>${counted ? fmtN(run) : ''}</b></td>
         <td class="num ${soon ? 'warn-cell' : ''}">${soon ? fmtN(soon) : ''}</td><td>${statusCell(o)}</td></tr>`;
       // 수정 중인 줄은 원래 줄을 그대로 두고 바로 아래에 입력 줄을 붙인다
@@ -3547,6 +3551,28 @@ const Ledger = {
     requestAnimationFrame(() => document.documentElement.style.setProperty('--ldst', ($('ldSticky').offsetHeight + 10) + 'px'));   // 휴대폰: 표 머리글이 보유고 막대 바로 아래에 붙게
     const er = $('ldBody').querySelector('tr.edit-row'), tw = er && er.closest('.table-wrap');   // 표 안에서만 스크롤(화면 전체는 움직이지 않음)
     if (tw && er.offsetTop + er.offsetHeight > tw.scrollTop + tw.clientHeight) tw.scrollTop = er.offsetTop + er.offsetHeight - tw.clientHeight;
+  },
+  // 출고가 어느 입고분(입고일·소비기한)에서 나갔는지: 날짜순으로 선입선출(소비기한을 적어둔 배분은 그 소비기한 입고분 먼저)
+  source(p) {
+    const ev = [], idx = new Map(); p.rows.forEach((o, i) => idx.set(o, i));
+    p.rows.forEach(o => {
+      if (o.inQty && ACTUAL_IN.has(o.inSt)) (o.lotsArr && o.lotsArr.length ? o.lotsArr.map(l => ({ d: l.d || o.inDate, q: +l.q || 0, e: l.e || '' })) : [{ d: o.inDate, q: +o.inQty, e: o.expiry || '' }]).forEach(l => l.d && ev.push({ t: 0, d: l.d, i: idx.get(o), lot: { d: l.d, e: l.e, left: l.q } }));
+      if (o.outTotal) ev.push({ t: 1, d: o.outDate || o.inDate || '', i: idx.get(o), o });
+    });
+    ev.sort((a, b) => a.d.localeCompare(b.d) || a.t - b.t || a.i - b.i);
+    const lots = [], res = new Map();
+    ev.forEach(e => {
+      if (!e.o) { lots.push(e.lot); return; }
+      const want = shipParts(e.o), out = [];
+      want.forEach(w => {
+        let need = +w.qty || 0;
+        const pick = l => { if (need <= 0 || l.left <= 0) return; const t = Math.min(l.left, need); l.left -= t; need -= t; const k = out.find(x => x.d === l.d && x.e === l.e); if (k) k.q += t; else out.push({ d: l.d, e: l.e, q: t }); };
+        if (w.exp) lots.filter(l => l.e === w.exp).forEach(pick);
+        lots.forEach(pick);
+      });
+      res.set(e.o, out);
+    });
+    return res;
   },
   // 이 입고 줄(로트)의 남은 수량이 납품기한 임박/초과에 해당하면 그 수량을 돌려준다 (해당 수량만 표시)
   lotInfo(p, o, today, days) {
