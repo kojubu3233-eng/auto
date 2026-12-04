@@ -3442,18 +3442,6 @@ const Ledger = {
   },
   openProduct(key) { if (Ledger.key === key && !$('ledgerDetail').classList.contains('hidden')) return Ledger.close(); Ledger.key = key; Ledger.editing = null; Ledger.renderList(); Ledger.renderDetail(); $('ledgerDetail').classList.remove('hidden'); $('ledgerDetail').scrollIntoView({ behavior: 'smooth', block: 'start' }); },
   close() { Ledger.key = null; $('ledgerDetail').classList.add('hidden'); Ledger.renderList(); },
-  // 납품일 순서대로 다시 센 재고 (줄: 재고 칸 값). 시트 줄 순서로 더한 값이 시트 재고와 하나라도 다르면(옛 수기 데이터) 시트 값을 그대로 쓴다
-  reflow(p) {
-    const has = o => o.stock !== '' && o.stock !== null && o.stock !== undefined, net = o => (+o.inQty || 0) - (+o.outTotal || 0);
-    const cs = p.rows.filter(has); if (!cs.length) return null;
-    let r = cs[0].stock - net(cs[0]); const open = r;
-    for (const o of cs) { r += net(o); if (Math.abs(r - o.stock) > 0.5) return null; }
-    let kd = ''; const ks = p.rows.map(o => (kd = o.inDate || o.outDate || kd));
-    const idx = cs.map(o => p.rows.indexOf(o)).sort((a, b) => ks[a].localeCompare(ks[b]) || a - b);
-    const map = new Map(); map.pre = []; r = open;
-    idx.forEach(i => { const o = p.rows[i]; r += net(o); map.set(o, r); map.pre.push([ks[i], r]); });
-    return map;
-  },
   renderDetail() {
     const p = Ledger.d().byKey.get(Ledger.key); if (!p) return;
     const { from, to } = Ledger.period(), today = D.today(), days = dueDays();
@@ -3495,12 +3483,9 @@ const Ledger = {
       if (isExp(o)) return;   // 납품기한 초과(시트에서 뺀 건·초과출고)는 재고수불대장에 보이지 않고 홈·물류관리에서만 본다
       shown.push({ o, run: o.stock, counted: o.stock !== '' });
     });
-    // 입고일 오름차순 (입고가 없는 줄은 납품일, 둘 다 없으면 바로 위 줄의 날짜를 따른다 — 재고 칸이 위에서 아래로 맞게 이어지도록 입고가 먼저 오게 한다). 날짜를 고치거나 줄을 추가해도 이 순서로 보인다
-    let kd = ''; shown.forEach(x => { kd = x.o.inDate || x.o.outDate || kd; x.k = kd; });
+    // 납품일 오름차순 (납품일이 없는 줄은 입고일, 둘 다 없으면 바로 위 줄의 날짜를 따른다). 날짜를 고치거나 줄을 추가해도 이 순서로 보인다
+    let kd = ''; shown.forEach(x => { kd = x.o.outDate || x.o.inDate || kd; x.k = kd; });
     shown.sort((a, b) => a.k.localeCompare(b.k));
-    // 재고 칸은 시트에 입력한 줄 순서대로 쌓인 값이라, 위처럼 납품일 순으로 늘어놓으면 순서가 어긋나 처음부터 재고가 있는 것처럼 보인다 → 납품일 순서대로 다시 계산해 보여 준다
-    const run = Ledger.reflow(p);
-    if (run) { shown.forEach(x => { if (run.has(x.o)) x.run = run.get(x.o); }); if (from) { carry = ''; run.pre.forEach(([d, v]) => { if (d < from) carry = v; }); } }
     const ph = window.matchMedia('(max-width:760px)').matches;   // 휴대폰: 날짜를 짧게 (년도는 '2026년' 구분 줄에 나온다)
     const md = iso => iso ? (ph ? `${iso.slice(5, 7)}.${iso.slice(8)}` : `${iso.slice(2, 4)}년 ${+iso.slice(5, 7)}월 ${+iso.slice(8)}일`) : '';
     const xs = iso => ph ? `${iso.slice(2, 4)}.${iso.slice(5, 7)}.${iso.slice(8)}` : D.short(iso);
