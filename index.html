@@ -3442,6 +3442,32 @@ const Ledger = {
   },
   openProduct(key) { if (Ledger.key === key && !$('ledgerDetail').classList.contains('hidden')) return Ledger.close(); Ledger.key = key; Ledger.editing = null; Ledger.renderList(); Ledger.renderDetail(); $('ledgerDetail').classList.remove('hidden'); $('ledgerDetail').scrollIntoView({ behavior: 'smooth', block: 'start' }); },
   close() { Ledger.key = null; $('ledgerDetail').classList.add('hidden'); Ledger.renderList(); },
+  // 입고·출고가 일어난 날짜 순서대로 다시 센 재고 (줄 → 그 줄의 출고(없으면 입고)까지 반영한 재고)
+  // 시트 재고(J열)가 줄 순서대로 이어지지 않는 지점(옛 수기 재고 입력 등)은 새 구간의 시작으로 보고, 구간 안에서만 다시 센다
+  reflow(p) {
+    const has = o => o.stock !== '' && o.stock !== null && o.stock !== undefined && !isNaN(+o.stock), net = o => (+o.inQty || 0) - (+o.outTotal || 0);
+    let prev = ''; const idx = new Map(), day = new Map();
+    p.rows.forEach((o, i) => { const od = o.outDate || o.inDate || prev; prev = od; idx.set(o, i); day.set(o, od); });
+    const segs = []; let cur = null, pj = 0;
+    p.rows.forEach(o => {
+      if (!has(o)) return;
+      if (!cur || Math.abs(pj + net(o) - o.stock) > 0.5) { cur = { open: o.stock - net(o), rows: [] }; segs.push(cur); }
+      cur.rows.push(o); pj = +o.stock;
+    });
+    if (!segs.length) return null;
+    const map = new Map();
+    segs.forEach(sg => {
+      const ev = [];
+      sg.rows.forEach(o => {
+        const i = idx.get(o);
+        if (o.inQty) ev.push({ d: o.inDate || day.get(o), t: 0, i, q: +o.inQty, o: o.outTotal ? null : o });
+        if (o.outTotal) ev.push({ d: o.outDate || day.get(o), t: 1, i, q: -o.outTotal, o });
+      });
+      ev.sort((a, b) => a.d.localeCompare(b.d) || a.t - b.t || a.i - b.i);
+      let r = sg.open; ev.forEach(e => { r += e.q; if (e.o) map.set(e.o, r); });
+    });
+    return map;
+  },
   renderDetail() {
     const p = Ledger.d().byKey.get(Ledger.key); if (!p) return;
     const { from, to } = Ledger.period(), today = D.today(), days = dueDays();
@@ -3486,6 +3512,9 @@ const Ledger = {
     // 납품일 오름차순 (납품일이 없는 줄은 입고일, 둘 다 없으면 바로 위 줄의 날짜를 따른다). 날짜를 고치거나 줄을 추가해도 이 순서로 보인다
     let kd = ''; shown.forEach(x => { kd = x.o.outDate || x.o.inDate || kd; x.k = kd; });
     shown.sort((a, b) => a.k.localeCompare(b.k));
+    // 재고 칸은 시트에 입력한 줄 순서로 쌓인 값이라 납품일 순으로 보면 어긋난다 → 실제 입고·출고가 일어난 날짜 순서(같은 날은 입고 먼저)로 다시 계산해 보여 준다
+    const run = Ledger.reflow(p);
+    if (run) { shown.forEach(x => { if (run.has(x.o)) x.run = run.get(x.o); }); if (from) { carry = ''; p.rows.forEach(o => { const d = dateOf(o); if (d && d < from && run.has(o)) carry = run.get(o); }); } }
     const ph = window.matchMedia('(max-width:760px)').matches;   // 휴대폰: 날짜를 짧게 (년도는 '2026년' 구분 줄에 나온다)
     const md = iso => iso ? (ph ? `${iso.slice(5, 7)}.${iso.slice(8)}` : `${iso.slice(2, 4)}년 ${+iso.slice(5, 7)}월 ${+iso.slice(8)}일`) : '';
     const xs = iso => ph ? `${iso.slice(2, 4)}.${iso.slice(5, 7)}.${iso.slice(8)}` : D.short(iso);
