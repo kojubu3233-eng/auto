@@ -853,7 +853,7 @@ input:focus, select:focus { border-color:#111 !important; box-shadow:0 0 0 2px r
   <div class="panel" id="confirmMain">
     <div class="row between mb12">
       <h2>확정량 입력</h2>
-      <div class="row"><button class="btn light" onclick="Sync.run()" title="자동화시스템 시트와 재고수불대장을 비교해 빠진 출고 줄을 채우고, 확정량 차이를 맞춥니다">재고수불대장 맞추기</button><button class="btn light" onclick="Confirm.openAdd()">+ 행 추가 (급발주 등)</button><button class="btn light" onclick="Confirm.exportExcel()">엑셀 다운로드</button><button class="btn danger m-nobar" onclick="Confirm.removeSelected()">선택 삭제</button><button class="btn ok m-nobar" onclick="Confirm.save()">확정량 저장</button></div>
+      <div class="row"><button class="btn light" onclick="Sync.run()" title="자동화시스템 시트와 재고수불대장을 비교해 빠진 출고 줄을 채우고, 확정량 차이를 맞춥니다">재고수불대장 맞추기</button><button class="btn light" onclick="Confirm.openAdd()">+ 행 추가 (급발주 등)</button><button class="btn light" onclick="Confirm.exportExcel()">엑셀 다운로드</button><button class="btn light" onclick="Confirm.mergePicked()" title="체크한 건 중 납품일·부대·품명이 같은 건(급식일만 다른 건)을 한 줄로 합칩니다">선택 병합</button><button class="btn danger m-nobar" onclick="Confirm.removeSelected()">선택 삭제</button><button class="btn ok m-nobar" onclick="Confirm.save()">확정량 저장</button></div>
     </div>
     <div id="closeBar" class="banner hidden"></div>
     <div class="buckets mb12" id="confirmStats"></div>
@@ -877,7 +877,7 @@ input:focus, select:focus { border-color:#111 !important; box-shadow:0 0 0 2px r
       </table>
     </div>
     <div class="row mt8"><span class="muted" id="confirmSummary"></span></div>
-    <div class="m-actbar m-only-bar"><button class="btn danger" onclick="Confirm.removeSelected()">선택 삭제</button><button class="btn ok" onclick="Confirm.save()">확정량 저장</button></div>
+    <div class="m-actbar m-only-bar"><button class="btn light" onclick="Confirm.mergePicked()">선택 병합</button><button class="btn danger" onclick="Confirm.removeSelected()">선택 삭제</button><button class="btn ok" onclick="Confirm.save()">확정량 저장</button></div>
   </div>
   <div class="panel hidden" id="confirmZone">
     <div class="row between mb12"><h2>권역별 출고</h2><div class="row"><button class="btn light" onclick="Zone.exportInvoice()">거래명세서 (물류비)</button><button class="btn light" onclick="Zone.exportExcel()">엑셀 다운로드 (물류사 전달용)</button></div></div>
@@ -2758,6 +2758,8 @@ const Confirm = {
   },
   // 예정량 마우스오버: 입력할 때 저장해 둔 기준량×급식인원만 보여준다 (기록이 없는 옛 건은 추정하지 않는다)
   basisOf: r => r.basis || '',
+  // 급식일별로 나눠 입력한 예정량을 한 줄로 합친 건: 예정(개) 아래에 '9일 60 · 10일 300' 식으로 보여 준다 (저장 값은 비고 칸 '급식일별: …')
+  splitHtml(r) { const m = /^급식일별:\s*(.+)$/.exec(r.basis || ''); return m ? `<div class="hint" style="font-size:11px;white-space:nowrap;font-weight:400">${esc(m[1])}</div>` : ''; },
   pack(r) { const p = Names.product(r.name); if (p && p.pack) return p.pack; if (r.planEa && r.planKg) return r.planKg / r.planEa; return null; },
   unitLabel(r) { if (r.unitType) return r.unitType; const p = Names.product(r.name); return p ? `팩(${p.pack}kg)` : '-'; },
   // 단가: 단가이력 탭(가격이 바뀐 제품만 적음)에서 납품일에 맞는 줄 → 없으면 시트에 저장된 단가 → 품목정보 단가
@@ -2814,7 +2816,7 @@ const Confirm = {
       const confCls = r.confEa !== null || r.confKg !== null ? 'c-conf' : '';
       const ed = Confirm.editId === r.id;
       return `<tr data-id="${esc(r.id)}"${ed ? ' class="editing"' : ''}><td><input type="checkbox" class="c-pick" data-id="${esc(r.id)}" ${Confirm.picked.has(r.id) ? 'checked' : ''}></td><td>${ed ? '<span class="ie-del"></span>' : r.delDate ? D.short(r.delDate) : '-'}</td><td>${esc(r.unit)}</td><td style="text-align:left;font-weight:600">${ed ? `<span class="ac-wrap"><input type="text" class="ie-name" value="${esc(r.name)}" autocomplete="off" style="width:100%;min-width:150px"><span class="ac-list"></span></span>` : esc(r.name)}</td><td>${esc(r.cat)}</td><td>${esc(Confirm.unitLabel(r))}</td>
-        <td class="num c-plan" title="${esc(Confirm.basisOf(r) || '기준량×인원 기록 없음 (저장 기능 도입 전에 입력한 건)')}">${ed ? `<input type="text" data-num step="any" class="num ie-qty" value="${r.planEa ?? ''}" style="width:76px">` : fmtN(r.planEa)}</td><td class="num c-plan" title="${esc(Confirm.basisOf(r) || '기준량×인원 기록 없음 (저장 기능 도입 전에 입력한 건)')}">${fmtN(r.planKg, 2)}</td>
+        <td class="num c-plan" title="${esc(Confirm.basisOf(r) || '기준량×인원 기록 없음 (저장 기능 도입 전에 입력한 건)')}">${ed ? `<input type="text" data-num step="any" class="num ie-qty" value="${r.planEa ?? ''}" style="width:76px">` : fmtN(r.planEa) + Confirm.splitHtml(r)}</td><td class="num c-plan" title="${esc(Confirm.basisOf(r) || '기준량×인원 기록 없음 (저장 기능 도입 전에 입력한 건)')}">${fmtN(r.planKg, 2)}</td>
         <td>${cell(r, 'confEa', confCls)}${Confirm.shipBadge(r)}</td><td>${cell(r, 'confKg', confCls)}</td>
         <td class="num">${fmtN(cost)}</td><td class="num">${fmtN(pr)}</td><td class="num">${fmtN(pr && r.planEa ? pr * Confirm.planQty(r) : null)}</td><td class="num o-sales">${fmtN(pr && cEa !== null && cEa !== undefined ? pr * cEa : null)}</td><td><input type="text" class="c-note${Confirm.dirty.get(r.id) && 'note' in Confirm.dirty.get(r.id) ? ' dirty' : ''}" data-id="${esc(r.id)}" value="${esc(Confirm.dirty.get(r.id) && 'note' in Confirm.dirty.get(r.id) ? Confirm.dirty.get(r.id).note : r.note || '')}" placeholder="납품 참고사항" maxlength="200" style="width:100%;min-width:250px"></td>
         <td class="num" style="color:${r.rate > 0 ? 'var(--warn)' : 'var(--conf)'}">${r.rate === null ? '-' : (r.rate > 0 ? '+' : '') + Math.round(r.rate) + '%'}</td><td>${esc(mealTxt(r) || '-')}</td>
@@ -2992,6 +2994,43 @@ const Confirm = {
       const miss = res.missing && res.missing.length;
       toast(`${res.deleted}건 삭제했습니다${miss ? `\n시트에서 찾지 못한 ${miss}건: ${res.missing.slice(0, 3).join(', ')}` : ''}${res.ledger.failed ? `\n재고수불대장 반영 실패 ${res.ledger.failed}건: ${res.ledger.reasons.slice(0, 2).join(' / ')}` : ''}`, 6000);
     } catch (e) { toast('삭제 실패: ' + e.message, 6000); }
+    finally { Busy.end(); }
+  },
+
+  // 납품일·부대·품명이 같고 급식일만 다른 건을 한 줄로 합친다 (예정량은 합계, 급식일별 수량은 예정(개) 아래에 표시)
+  async mergePicked() {
+    if (Confirm.wait()) return;
+    const recs = [...Confirm.picked].map(id => Hist.byId.get(id)).filter(Boolean);
+    if (recs.length < 2) return toast('합칠 행을 2개 이상 체크하세요');
+    const f = recs[0], bad = recs.find(r => r.src !== 'plan' || /^(hist|plan):/.test(r.id) || multiMeal(r) || !r.mealDate || r.delDate !== f.delDate || Sync.uKey(r.unit) !== Sync.uKey(f.unit) || Sync.prodName(r.name) !== Sync.prodName(f.name));
+    if (bad) return toast('납품일·부대·품명이 모두 같고 급식일이 하루씩인 건만 합칠 수 있습니다', 5000);
+    if (recs.some(r => Confirm.dirty.has(r.id))) return toast('저장하지 않은 수정이 있습니다. 먼저 [확정량 저장]을 누르세요', 5000);
+    const nConf = recs.filter(r => r.confEa !== null && r.confEa !== undefined).length;
+    if (nConf && nConf < recs.length) return toast('확정량이 일부만 입력된 건은 합칠 수 없습니다. 모두 입력하거나 모두 비워 두세요', 5000);
+    const used = new Set(), olds = recs.map(r => { const lr = Sync.ledgerFor(r, used); if (lr) used.add(lr); return { r, lr }; });
+    if (olds.some(x => x.lr && x.lr.status === '출고완료')) return toast('이미 출고처리된 건이 있습니다. 물류관리에서 [처리 취소] 후 합치세요', 5000);
+    recs.sort((a, b) => a.mealDate.localeCompare(b.mealDate));
+    const sum = k => Math.round(recs.reduce((t, r) => t + (r[k] || 0), 0) * 100) / 100, conf = nConf > 0;
+    const planEa = sum('planEa'), planKg = sum('planKg'), confEa = conf ? sum('confEa') : null, confKg = conf ? sum('confKg') : null;
+    const meals = [...new Set(recs.map(r => r.mealDate))], mealCell = Predict.mealCell(meals), lab = new Map(meals.map((d, i) => [d, mealCell.split(',')[i]]));
+    const split = recs.map(r => `${lab.get(r.mealDate)} ${fmtN(r.planEa)}`).join(' · '), basis = '급식일별: ' + split;
+    const note = [...new Set(recs.map(r => String(r.note || '').trim()).filter(Boolean))].join(' / ');
+    if (!confirm(`${recs.length}건을 한 줄로 합칩니다.\n\n${D.short(f.delDate)} ${f.unit} ${f.name}\n예정 ${fmtN(planEa)}개 (${split})\n급식일 ${mealCell}${conf ? `\n확정 ${fmtN(confEa)}개` : ''}\n\n기존 ${recs.length}건은 삭제되고 되돌릴 수 없습니다. 계속할까요?`)) return;
+    const id = `WEB${Date.now()}${D.pad(1)}`;
+    Busy.start('한 줄로 합치는 중입니다 (구글시트 2곳 동시 반영)');
+    try {
+      // 1) 새 줄 저장(자동화시스템 시트) → 2) 기존 줄 삭제(재고수불대장 줄 포함) → 3) 재고수불대장에 합친 줄 추가. 중간에 실패해도 데이터가 사라지지 않는 순서
+      await Api.post('ledger', { action: 'planSave', rows: [{ values: [id, f.delDate, f.cat, f.name, planEa, planKg, '', '', mealCell, f.unit, '', '', '', '', f.unitType || '', '', basis] }], ledgerOps: [], logRows: [] });
+      if (conf || note) await Api.post('ledger', { action: 'confirmSave', updates: [{ id, delDate: f.delDate, mealDate: mealCell, unit: f.unit, name: f.name, confQty: conf ? confEa : '', confQtyKg: conf ? confKg : '', ...(note ? { note } : {}) }], ledgerOps: [] });
+      const ledgerDel = olds.filter(x => x.lr).map(x => ({ op: 'delete', id: x.r.id, sheet: x.lr.sheet, name: x.lr.name, row: x.lr.row })).sort((a, b) => a.sheet === b.sheet ? b.row - a.row : a.sheet.localeCompare(b.sheet));
+      const res = await Api.post('ledger', { action: 'planDelete', refs: recs.map(r => ({ id: r.id, src: r.src, row: r.row, name: r.name })), ledgerOps: ledgerDel });
+      const gone = new Set(recs.map(r => r.id)); gone.forEach(g => { Confirm.dirty.delete(g); Confirm.picked.delete(g); });
+      const rec = { id, src: 'plan', delDate: f.delDate, mealDate: meals[0], rawMeal: meals.length > 1 ? mealCell : '', cat: f.cat, name: f.name, unit: f.unit, planEa, planKg, confEa, confKg, basis, note, price: f.price, unitType: f.unitType };
+      Hist.records = Hist.records.filter(x => !gone.has(x.id)); Hist.derive(rec); Hist.records.push(rec); Hist.reindex(); Confirm.render(); Confirm.sync(res, true);
+      const lp = olds.find(x => x.lr) && LedgerData.target(f.name);   // 기존에 재고수불대장 출고 줄이 있던 건만 합친 줄도 재고수불대장에 넣는다
+      if (lp) await Logi.post([{ op: 'insert', sheet: lp.sheet, name: lp.name, id, status: conf ? '출고확정' : '출고예정', sorted: true, fields: { outDate: f.delDate, outMain: conf ? confEa : planEa, outSample: olds.reduce((t, x) => t + ((x.lr && x.lr.outSample) || 0), 0), unit: f.unit } }], '재고수불대장 출고 줄도 하나로 합쳤습니다');
+      toast(`${recs.length}건을 한 줄로 합쳤습니다 (예정 ${fmtN(planEa)}개)`, 5000);
+    } catch (e) { toast('병합 실패: ' + e.message + '\n(저장 순서상 기존 건은 남아 있을 수 있으니 새로고침 후 확인하세요)', 8000); }
     finally { Busy.end(); }
   },
 
