@@ -1631,6 +1631,7 @@ const NON_MILITARY = /아인병원|서울우유|프레쉬쿡|대원제약|구내
 const EXPIRED_OUT = '납품기한 초과출고';   // 물류관리 납품기한 초과 탭에서 실제로 출고처리한 줄의 부대칸 표시
 const isExp = o => String(o.unit || '').startsWith(EXPIRED_UNIT);
 const isExpOut = o => String(o.unit || '').startsWith(EXPIRED_OUT);
+const isLossRow = o => /\(로스\)\s*$/.test(String(o.unit || ''));   // 부대칸 끝에 (로스): 사용자가 폐기·로스로 확정한 줄 (재고에서 제외하고, 홈 납품기한 초과 목록에서 현황만 본다)
 const isExpHeld = o => isExp(o) && !isExpOut(o);   // 시트에 '납품기한 초과'로 적어 재고를 0으로 뺐지만 실제로는 들고 있는 재고   // 납품기한 초과 출고 줄: 부대칸이 '납품기한 초과' 또는 '납품기한 초과(출고처/출고자)'   // 납품기한 초과 처리로 넣은 출고 줄의 부대칸 표시
 const STATUS_CLASS = { '입고예정': 'c-plan', '출고예정': 'c-plan', '입고결정': 'c-conf', '출고확정': 'c-conf', '입고완료': 'c-done', '이월': 'c-done', '출고완료': 'c-done', '': 'c-done' };
 
@@ -1718,7 +1719,7 @@ function makeLedgerData() {
     });
     p.lotRows.forEach(o => { if (!PLAN_IN.has(o.inSt) || (o.inDate && o.inDate < today)) return; planIn += o.inQty; if (p.rows.indexOf(o.synth) <= last && o.synth.stock !== '') stock -= o.inQty; });   // 둘째 이후 입고분(예정)도 시트 재고(합계 수량 기준)에서 뺀다
     if (last >= 0) stock += p.rows[last].stock;
-    p.rows.forEach(o => { if (isExpHeld(o) && o.outTotal && o.outDate && o.outDate <= today) stock += o.outTotal; });   // 시트에서 '납품기한 초과'로 뺀 수량은 실제로 들고 있는 재고라서 현재고에 되돌려 더한다(납품기한 초과 재고로 잡힘)
+    p.rows.forEach(o => { if (isExpHeld(o) && !isLossRow(o) && o.outTotal && o.outDate && o.outDate <= today) stock += o.outTotal; });   // 시트에서 '납품기한 초과'로 뺀 수량은 실제로 들고 있는 재고라서 현재고에 되돌려 더한다(납품기한 초과 재고로 잡힘)
     // 남은 재고는 최근 입고분부터 채워진 것으로 본다(선입선출)
     const lots = L.allocate(p, stock).lots;
     p.confirmedOut = p.rows.reduce((a, o) => a + (o.status === '출고확정' ? (o.outTotal || 0) : 0), 0);
@@ -2121,6 +2122,8 @@ const Home = {
 
     const dueDefs = [['3~4개월', 91, 120, ''], ['2~3개월', 61, 90, ''], ['1~2개월', 31, 60, ''], ['1개월 이내', 0, 30, 'warn'], ['납품기한 초과', -1e9, -1, 'danger']];
     Home.due = dueDefs.map(([label, lo, hi, cls]) => ({ label, cls, items: lots.filter(x => x.left !== null && x.left >= lo && x.left <= hi) }));
+    const lossItems = []; LedgerData.standard().forEach(p => p.rows.forEach(o => { if (isExp(o) && isLossRow(o) && o.outTotal && o.outDate && o.outDate <= t) lossItems.push({ p, l: { inDate: '', remain: o.outTotal, deadline: o.outDate, expiry: o.expiry || '', isLoss: true }, left: -1, age: null }); }));   // (로스)로 확정해 재고에서 뺀 줄: 재고는 아니지만 현황 관리를 위해 초과 카드에 함께 보인다
+    Home.due[Home.due.length - 1].items.push(...lossItems);
     const unknown = lots.filter(x => !x.l.deadline && !(x.l.inDate && x.l.inDate > t));   // 입고일이 아직 안 온 입고 예정분은 소비기한을 모를 수밖에 없으므로 제외
     if (unknown.length) Home.due.push({ label: '정보 없음', cls: '', items: unknown, note: '소비기한 또는 품목정보(보관방법·소비기한) 미입력' });
     $('dueBuckets').innerHTML = Home.due.map((b, i) => `<button class="bucket ${b.cls} ${Home.open.due === i ? 'on' : ''}" onclick="Home.detail('due',${i})" title="${esc(b.note || '')}">
@@ -2152,7 +2155,7 @@ const Home = {
       $('ageDetailBody').innerHTML = items.map(x => `<tr><td style="text-align:left">${esc(x.p.name)}</td><td>${x.l.inDate ? D.short(x.l.inDate) : '-'}</td><td class="num">${fmtN(x.l.remain)}</td><td class="num">${x.age !== null ? x.age + '일' : '-'}</td>${Home.costTd(x)}</tr>`).join('') || '<tr><td colspan="6" class="empty">없음</td></tr>';
     } else {
       items.sort((a, c) => String(a.l.deadline || '9').localeCompare(String(c.l.deadline || '9')));
-      $('dueDetailBody').innerHTML = items.map(x => `<tr><td style="text-align:left">${esc(x.p.name)}</td><td class="num">${x.left === null ? '-' : !x.l.deadline ? '초과' : x.left < 0 ? -x.left + '일 초과' : x.left + '일'}</td><td>${x.l.deadline ? `${x.l.deadline.slice(2, 4)}년 ${x.l.deadline.slice(5, 7)}월 ${x.l.deadline.slice(8, 10)}일` : '-'}</td><td class="num">${fmtN(x.l.remain)}</td><td>${x.l.expiry ? D.short(x.l.expiry) : '미입력'}</td>${Home.costTd(x)}</tr>`).join('') || '<tr><td colspan="7" class="empty">없음</td></tr>';
+      $('dueDetailBody').innerHTML = items.map(x => `<tr><td style="text-align:left">${esc(x.p.name)}</td><td class="num">${x.l.isLoss ? '<span class="tag danger">로스 처리</span>' : x.left === null ? '-' : !x.l.deadline ? '초과' : x.left < 0 ? -x.left + '일 초과' : x.left + '일'}</td><td>${x.l.deadline ? `${x.l.deadline.slice(2, 4)}년 ${x.l.deadline.slice(5, 7)}월 ${x.l.deadline.slice(8, 10)}일` : '-'}</td><td class="num">${fmtN(x.l.remain)}</td><td>${x.l.expiry ? D.short(x.l.expiry) : '미입력'}</td>${Home.costTd(x)}</tr>`).join('') || '<tr><td colspan="7" class="empty">없음</td></tr>';
     }
   },
   // 맨 위 요약: 2026년 10월부터의 월별 손익표(매출 · 원가[기초·매입·로스·기말·계] · 매출 총 이익 · 이익률)와 재고 카드. 금액은 억·만 단위로 줄여 보여준다
