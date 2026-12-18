@@ -1755,7 +1755,7 @@ function makeLedgerData() {
 };
  return L;
 }
-const FORCE_SHEET = { '깐쇼새우': '범용제품' };
+const FORCE_SHEET = { '깐쇼새우': '범용제품', '아귀강정': '범용제품' };
 // 입고일이 나뉜 줄의 첫 입고분(입고일·수량·소비기한)을 고칠 때: 서버가 분할 정보(inLots)를 버리지 않도록 나머지 입고분을 함께 보낸다 (inLots를 직접 보내는 요청은 그대로)
 function fixLots(ops) {
   return (ops || []).map(op => {
