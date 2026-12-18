@@ -3503,7 +3503,7 @@ const Ledger = {
       const r1 = await Api.post('ledger', { action: 'ledgerSave', ops: ins });
       const bad = r1.results.filter(r => !r.ok);
       if (bad.length) { await App.reloadLedger(); return toast(`이동 중단: 새 탭 입력 실패 ${bad.length}건 (${bad[0].reason}). 원래 줄은 그대로 남겼습니다`, 9000); }
-      const r2 = await Api.post('ledger', { action: 'ledgerSave', ops: p.rows.map(o => ({ op: 'delete', ...Ledger.ref(o) })) });
+      const r2 = await Api.post('ledger', { action: 'ledgerSave', ops: p.rows.map(o => ({ op: 'delete', ...Ledger.ref(o) })).sort((a, b) => b.row - a.row) });
       const bad2 = r2.results.filter(r => !r.ok);
       await App.reloadLedger(); Ledger.close(); Ledger.render();
       toast(bad2.length ? `새 탭에는 넣었으나 원래 탭 삭제 ${bad2.length}건 실패 (${bad2[0].reason}) — ${p.sheet} 탭에서 직접 지워 주세요` : `${p.name} ${rows.length}줄을 [${to}] 탭으로 옮겼습니다`, bad2.length ? 9000 : 5000);
@@ -3524,7 +3524,7 @@ const Ledger = {
       const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'archiveRows', rows }) });
       if (!res.ok) throw new Error('보관 실패 HTTP ' + res.status);
       const ar = await res.json(); if (ar.error || ar.count !== rows.length) throw new Error('보관 실패: ' + (ar.error || '저장된 줄 수가 다릅니다'));
-      const r2 = await Api.post('ledger', { action: 'ledgerSave', ops: p.rows.map(o => ({ op: 'delete', ...Ledger.ref(o) })) });
+      const r2 = await Api.post('ledger', { action: 'ledgerSave', ops: p.rows.map(o => ({ op: 'delete', ...Ledger.ref(o) })).sort((a, b) => b.row - a.row) });
       const bad = r2.results.filter(r => !r.ok);
       await App.reloadLedger(); Ledger.close(); Ledger.render();
       const left = Ledger.d().products.some(x => x.sheet === p.sheet && x.name === p.name);
