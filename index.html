@@ -924,7 +924,7 @@ input:focus, select:focus { border-color:#111 !important; box-shadow:0 0 0 2px r
   <div class="panel hidden" id="ledgerDetail">
     <div class="row between mb12">
       <div><h2 id="ldTitle"></h2><div class="muted" id="ldSub"></div></div>
-      <div class="row"><button class="btn light sm" onclick="Ledger.exportDetail()">엑셀 다운로드</button><button class="btn light sm" onclick="Ledger.close()">닫기</button></div>
+      <div class="row"><button class="btn light sm" onclick="Ledger.moveProduct()" title="이 품목의 모든 줄을 다른 탭으로 옮깁니다 (재고수불대장 시트에도 그대로 반영)">탭 이동</button><button class="btn light sm" onclick="Ledger.exportDetail()">엑셀 다운로드</button><button class="btn light sm" onclick="Ledger.close()">닫기</button></div>
     </div>
     <div class="ld-sticky" id="ldSticky"></div>
     <div class="buckets mb12" id="ldStats"></div>
@@ -3478,6 +3478,38 @@ const Ledger = {
     }).join('') || '<div class="empty" style="grid-column:1/-1">조건에 맞는 품목이 없습니다</div>';
   },
   openProduct(key) { if (Ledger.key === key && !$('ledgerDetail').classList.contains('hidden')) return Ledger.close(); Ledger.key = key; Ledger.editing = null; Ledger.renderList(); Ledger.renderDetail(); $('ledgerDetail').classList.remove('hidden'); $('ledgerDetail').scrollIntoView({ behavior: 'smooth', block: 'start' }); },
+  // 품목의 출고 줄 전체를 다른 탭으로 옮긴다: 새 탭에 먼저 넣고, 전부 성공했을 때만 원래 줄을 지운다 (재고수불대장 시트에 그대로 반영)
+  moveProduct() {
+    const p = Ledger.d().byKey.get(Ledger.key); if (!p) return;
+    if (p.rows.some(o => o.isIn)) return toast('입고 기록이 있는 품목은 탭 이동을 할 수 없습니다 (재고·소비기한이 같이 옮겨지지 않음)', 6000);
+    if (!p.rows.length) return toast('옮길 줄이 없습니다');
+    const d = Ledger.d(), tabs = d.raw.sheets.map(x => x.sheet).filter(x => x !== p.sheet);
+    const cnt = {}; p.rows.forEach(o => { const k = o.status || '(상태없음)'; cnt[k] = (cnt[k] || 0) + 1; });
+    Confirm.modal(`${p.name} 탭 이동`, `<span class="hint">지금 탭</span><b>${esc(p.sheet)}</b>
+      <span class="hint">옮길 줄</span><b>${p.rows.length}줄 (${Object.entries(cnt).map(([k, v]) => k + ' ' + v).join(', ')})</b>
+      <span class="hint">이동할 탭</span><select id="mvTab">${tabs.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join('')}</select>
+      <span></span><span class="hint">새 탭에 같은 품목이 이미 있거나, 범용제품 탭일 때만 옮길 수 있습니다. 옮긴 뒤 원래 탭의 줄은 지워집니다.</span>`, () => Ledger.doMove(p.key, $('mvTab').value)); $('cfSave').textContent = '이동';
+  },
+  async doMove(key, to) {
+    const d = Ledger.d(), p = d.byKey.get(key); if (!p || !to) return;
+    const tgt = d.products.find(x => x.sheet === to && x.name === p.name);
+    if (!tgt && to !== '범용제품') return toast(`${to} 탭에 '${p.name}' 품목이 없어 옮길 수 없습니다. 시트에서 그 탭에 품목을 먼저 만드세요`, 7000);
+    if (!tgt && !Sync.itemOk()) return toast('범용제품 탭 품목 추가는 Apps Script 업데이트가 필요합니다', 6000);
+    if (!confirm(`'${p.name}' ${p.rows.length}줄을 [${p.sheet}] → [${to}] 탭으로 옮깁니다.\n재고수불대장 시트에서도 옮겨지며, 원래 탭의 줄은 지워집니다. 계속할까요?`)) return;
+    Confirm.closeModal(); Busy.start('탭 이동 중입니다 (재고수불대장 시트 반영)');
+    try {
+      const rows = p.rows.slice().sort((a, b) => String(a.outDate || '').localeCompare(String(b.outDate || '')));
+      const ins = rows.map(o => ({ op: 'insert', sheet: to, name: p.name, company: p.company, id: o.id || undefined, status: o.status || undefined, sorted: true, fields: { outDate: o.outDate || '', outMain: o.outMain || 0, outSample: o.outSample || 0, unit: o.unit || '' } }));
+      const r1 = await Api.post('ledger', { action: 'ledgerSave', ops: ins });
+      const bad = r1.results.filter(r => !r.ok);
+      if (bad.length) { await App.reloadLedger(); return toast(`이동 중단: 새 탭 입력 실패 ${bad.length}건 (${bad[0].reason}). 원래 줄은 그대로 남겼습니다`, 9000); }
+      const r2 = await Api.post('ledger', { action: 'ledgerSave', ops: p.rows.map(o => ({ op: 'delete', ...Ledger.ref(o) })) });
+      const bad2 = r2.results.filter(r => !r.ok);
+      await App.reloadLedger(); Ledger.close(); Ledger.render();
+      toast(bad2.length ? `새 탭에는 넣었으나 원래 탭 삭제 ${bad2.length}건 실패 (${bad2[0].reason}) — ${p.sheet} 탭에서 직접 지워 주세요` : `${p.name} ${rows.length}줄을 [${to}] 탭으로 옮겼습니다`, bad2.length ? 9000 : 5000);
+    } catch (e) { toast('탭 이동 실패: ' + e.message, 7000); }
+    finally { Busy.end(); }
+  },
   close() { Ledger.key = null; $('ledgerDetail').classList.add('hidden'); Ledger.renderList(); },
   // 입고·출고가 일어난 날짜 순서대로 다시 센 재고 (줄 → 그 줄의 출고(없으면 입고)까지 반영한 재고)
   // 시트 재고(J열)가 줄 순서대로 이어지지 않는 지점(옛 수기 재고 입력 등)은 새 구간의 시작으로 보고, 구간 안에서만 다시 센다
@@ -4191,7 +4223,7 @@ const Sync = {
   },
   // 오늘 −7일 이후 납품 건을 재고수불대장과 비교한다: 없는 줄은 추가, ID 없는 줄은 연결, 확정량이 다르면 맞춘다
   plan() {
-    const from = D.add(D.today(), -7), used = new Set(), ops = [], moves = [], miss = new Set(), hold = [], L = { add: [], link: [], fix: [] }; let add = 0, link = 0, fix = 0, same = 0;
+    const from = D.add(D.today(), -7), used = new Set(), ops = [], moves = [], miss = new Set(), hold = [], newNames = new Set(), L = { add: [], link: [], fix: [] }; let add = 0, link = 0, fix = 0, same = 0;
     const recs = Hist.records.filter(r => r.src === 'plan' && Sync.fresh(r) && r.delDate && r.delDate >= from && (r.planEa || r.confEa)).sort((a, b) => a.delDate.localeCompare(b.delDate)), match = new Map();
     recs.forEach(r => { const lr = Sync.ledgerFor(r, used); if (lr) { used.add(lr); match.set(r, lr); } });   // 1단계: 모든 건의 짝을 먼저 정해 둔다 (같은 날짜 다른 부대 건이 서로의 짝을 가로채지 않도록)
     recs.forEach(r => {
@@ -4209,14 +4241,14 @@ const Sync = {
         if (conf && lr.status !== '출고완료') op.status = '출고확정';
         ops.push(op); if (qtyDiff) { fix++; L.fix.push(`${r.name} ${D.short(r.delDate)} ${r.unit}: 장부 ${fmtN(lr.outMain)} → 확정 ${fmtN(r.confEa)}`); } else { link++; L.link.push(`${r.name} ${D.short(r.delDate)} ${r.unit} ${fmtN(qty)} (연결 안 됨)`); } return;
       }
-      const lp = LedgerData.target(r.name); if (!lp) { const pr = Names.product(r.name); if (pr && pr.category === '어묵') miss.add(r.name); else hold.push(`${r.name} ${D.short(r.delDate)} ${r.unit} ${fmtN(qty)} (재고수불대장에 같은 품명이 없음 — 재고수불대장에 품목을 먼저 만드세요)`); return; }
+      const lp = LedgerData.target(r.name); if (!lp) { const pr = Names.product(r.name); if (pr && pr.category === '어묵') miss.add(r.name); else { newNames.add(r.name); hold.push(`${r.name} ${D.short(r.delDate)} ${r.unit} ${fmtN(qty)} (재고수불대장에 같은 품명이 없음 — 재고수불대장에 품목을 먼저 만드세요)`); } return; }
       if (lp.sheet === '범용제품' && !Sync.itemOk()) { hold.push(`${r.name} ${D.short(r.delDate)} ${r.unit} ${fmtN(qty)} (${lp.sheet} 탭은 직접 입력)`); return; }   // 단순 기록 탭(범용제품 등)은 자동으로 넣어도 줄이 생기지 않아 반복 시도만 하게 되므로 건너뛴다
       if (Sync.ambiguous(r, used)) { hold.push(`${r.name} ${D.short(r.delDate)} ${r.unit} ${fmtN(qty)}`); return; }
       ops.push({ op: 'insert', sheet: lp.sheet, name: lp.name, id: r.id, status: conf ? '출고확정' : '출고예정', sorted: true, fields: { outDate: r.delDate, outMain: qty, outSample: Predict.sample(lp, r.name), unit: r.unit } });
       add++; L.add.push(`${r.name} ${D.short(r.delDate)} ${r.unit} ${fmtN(qty)}`);
     });
     moves.sort((a, b) => a.lr.sheet.localeCompare(b.lr.sheet) || b.lr.row - a.lr.row).forEach(m => ops.push(...m.mv));   // 줄 옮기기(삭제+다시 넣기)는 아래 줄부터 처리해 행 번호가 밀리지 않게 한다
-    return { ops, add, link, fix, same, miss: [...miss], hold, L };
+    return { ops, add, link, fix, same, miss: [...miss], hold, newNames: [...newNames], L };
   },
   // 기준 시점(2026-10-20 16:15): 이 시각 이전에 만든 건은 시트 값을 정답으로 보고 연동 비교에서 뺀다 (건 ID 'WEB'+생성시각으로 구분)
   BASE_MS: 1792480500000,
@@ -4232,7 +4264,7 @@ const Sync = {
       ['재고수불대장에 없음', pl.L.add],
       ['확정량과 수량이 다름', pl.L.fix], ['연결이 안 돼 있음', pl.L.link], ['같은 건이 두 줄(중복)', dup]
     ].filter(x => x[1].length);
-    return { groups: g, hold: pl.hold, total: g.reduce((a, x) => a + x[1].length, 0), sig: g.map(x => x[0] + x[1].join('|')).join('#') };   // hold(직접 확인 필요)는 '지금 맞추기'로 해결되지 않으므로 빨간 경고·팝업 건수에 넣지 않는다
+    return { groups: g, hold: pl.hold, newNames: pl.newNames, total: g.reduce((a, x) => a + x[1].length, 0), sig: g.map(x => x[0] + x[1].join('|')).join('#') };   // hold(직접 확인 필요)는 '지금 맞추기'로 해결되지 않으므로 빨간 경고·팝업 건수에 넣지 않는다
   },
   barTimer: 0,
   bar() {   // 누락·불일치가 있으면 모든 탭 위쪽에 빨간 경고를 띄운다
@@ -4249,11 +4281,17 @@ const Sync = {
       if (a.sig !== Sync.shownSig && !$('modalRoot').innerHTML) { Sync.shownSig = a.sig; Sync.detail(); }   // 새로 생긴 누락은 팝업으로 바로 알린다 (다른 창이 열려 있으면 닫힌 뒤 알린다)
     }, 1500);
   },
+  // 신제품: 고른 탭에 넣도록 정하고 바로 반영 (줄이 만들어지면 다음부터는 품명만으로 같은 탭이 자동 선택된다)
+  assign(i) {
+    const a = Sync.last, n = a && (a.newNames || [])[i], sel = $('nwTab' + i); if (!n || !sel) return;
+    FORCE_SHEET[n] = sel.value; Confirm.closeModal(); Sync.run();
+  },
   detail() {
     const a = Sync.last; if (!a) return; const gs = a.hold.length ? [...a.groups, ['직접 확인 필요 (자동 반영 불가)', a.hold]] : a.groups;
     $('modalRoot').innerHTML = `<div class="overlay" onclick="if(event.target===this)Confirm.closeModal()"><div class="modal" style="max-width:640px;max-height:80vh;overflow:auto">
       <div class="row between mb12"><h2>${a.total ? `⚠ 연동 누락·불일치 ${a.total}건` : `직접 확인 필요 ${a.hold.length}건`}</h2><button class="btn light sm" onclick="Confirm.closeModal()">닫기</button></div>
       ${gs.map(([t, l]) => `<div class="mb12"><b>${esc(t)} (${l.length}건)</b><div class="hint" style="margin-top:4px">${l.slice(0, 40).map(esc).join('<br>')}${l.length > 40 ? `<br>… 외 ${l.length - 40}건` : ''}</div></div>`).join('')}
+      ${(a.newNames || []).length ? `<div class="mb12"><b>신제품 — 넣을 탭 선택 (${a.newNames.length}개)</b><div class="hint mb8">재고수불대장에 없는 품명입니다. 탭을 고르고 [추가]를 누르면 그 탭에 줄이 만들어집니다.</div>${a.newNames.map((n, i) => `<div class="row" style="margin-bottom:6px"><b style="min-width:140px">${esc(n)}</b><select id="nwTab${i}">${LedgerData.raw.sheets.map(x => `<option value="${esc(x.sheet)}"${x.sheet === '범용제품' ? ' selected' : ''}>${esc(x.sheet)}</option>`).join('')}</select><button class="btn ok sm" onclick="Sync.assign(${i})">추가</button></div>`).join('')}</div>` : ''}
       <div class="row mt12" style="justify-content:flex-end"><button class="btn light" onclick="Confirm.closeModal()">닫기</button>${a.total ? '<button class="btn ok" onclick="Confirm.closeModal();Sync.run()">지금 맞추기</button>' : ''}</div></div></div>`;
   },
   async run(auto) {
