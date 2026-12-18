@@ -226,6 +226,8 @@ td.warn-cell { color:var(--warn); font-weight:600; } .dec-cb{display:inline-flex
 .prod-box .p-sheet { font-size:11px; color:var(--muted-2); }
 .prod-box .p-stock { font-size:18px; font-weight:600; margin-top:6px; }
 .prod-box .p-sub { font-size:11px; color:var(--muted); }
+.prod-box .p-flow { display:flex; flex-wrap:wrap; gap:4px; margin-top:5px; } .prod-box .p-flow span { font-size:12px; font-weight:700; padding:2px 7px; border-radius:6px; border:1px solid; line-height:1.4; }
+.prod-box .p-flow .fin { background:var(--conf-soft); color:var(--conf); border-color:var(--conf-line); } .prod-box .p-flow .fout { background:var(--danger-soft); color:var(--plan); border-color:var(--danger-line); }
 .cat-box .p-name { font-size:15px; }
 .cat-box .p-stock { font-size:13px; font-weight:600; color:var(--muted); }
 #reportTable td { white-space:nowrap; }
@@ -3459,7 +3461,7 @@ const Ledger = {
         const warn = ps.filter(p => p.nextDeadline && D.diff(p.nextDeadline, t) <= days).length;
         const planIn = ps.filter(p => p.planIn).length, planOut = ps.filter(p => p.planOut).length;
         return `<button class="prod-box cat-box" data-sheet="${esc(s)}"><div class="p-name">${esc(s)}</div><div class="p-stock">품목 ${ps.length}개</div>
-          <div class="p-sub">${planIn ? `입고예정 ${planIn}품목 ` : ''}${planOut ? `출고예정 ${planOut}품목` : ''}</div>${warn ? `<span class="tag warn">납품기한 ${days}일 이내 ${warn}품목</span>` : ''}</button>`;
+          ${planIn || planOut ? `<div class="p-flow">${planIn ? `<span class="fin">입고예정 ${planIn}품목</span>` : ''}${planOut ? `<span class="fout">출고예정 ${planOut}품목</span>` : ''}</div>` : ''}${warn ? `<span class="tag warn">납품기한 ${days}일 이내 ${warn}품목</span>` : ''}</button>`;
       }).join('') || '<div class="empty" style="grid-column:1/-1">탭이 없습니다</div>';
       return;
     }
@@ -3471,7 +3473,7 @@ const Ledger = {
         const soon = q(l => l.deadline && D.diff(l.deadline, t) >= 0 && D.diff(l.deadline, t) <= days), lack = p.planOut - p.stock - p.planIn;
         tag = (lack > 0 ? `<span class="tag danger">부족 ${fmtN(lack)}개</span> ` : '') + (soon ? `<span class="tag warn">납품기한 임박 ${fmtN(soon)}개</span>` : '');
       }
-      const stock = p.type === 'standard' ? `<div class="p-stock">${fmtN(p.stock)}</div><div class="p-sub">${p.planIn ? `입고예정 ${fmtN(p.planIn)} ` : ''}${p.planOut ? `출고예정 ${fmtN(p.planOut)}` : ''}</div>` : `<div class="p-sub mt8">출고 ${p.rows.length}건</div>`;
+      const stock = p.type === 'standard' ? `<div class="p-stock">${fmtN(p.stock)}</div>${p.planIn || p.planOut ? `<div class="p-flow">${p.planIn ? `<span class="fin">입고예정 +${fmtN(p.planIn)}</span>` : ''}${p.planOut ? `<span class="fout">출고예정 −${fmtN(p.planOut)}</span>` : ''}</div>` : ''}` : `<div class="p-sub mt8">출고 ${p.rows.length}건</div>`;
       return `<button class="prod-box ${Ledger.key === p.key ? 'on' : ''}" data-key="${esc(p.key)}"><div class="p-name">${esc(p.name)}</div><div class="p-sheet">${kw ? esc(p.sheet) + ' · ' : ''}${esc(p.company || '')}</div>${stock}<div>${tag}</div></button>`;
     }).join('') || '<div class="empty" style="grid-column:1/-1">조건에 맞는 품목이 없습니다</div>';
   },
