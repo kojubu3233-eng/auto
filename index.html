@@ -1348,7 +1348,7 @@ const Api = {
     const WORDS = /(납품기한|소비기한)\s*(초과|경과)|재고처리|폐기|이유불명|파손|터짐|재출고|재납품|납품실수|진공풀림|납품불가|홍보|영업기타|영업출고|과납품|지원물량|미생물검사|실험용|학교|반품|누락/;
     ops.forEach(op => {
       const f = op && op.fields; if (!f || !f.unit || !(f.outMain || f.outSample)) return;
-      const u = String(f.unit).trim(); if (!u || /\(로스\)\s*$/.test(u) || u.startsWith(EXPIRED_UNIT) || /^재고조정\(/.test(u) || /아인병원|서울우유|프레쉬쿡|대원제약|구내식당|케이스타/.test(u)) return;
+      const u = String(f.unit).trim(); if (!u || /\(로스\)\s*$/.test(u) || /^(납품|소비)기한 초과/.test(u) || /^재고조정\(/.test(u) || /아인병원|서울우유|프레쉬쿡|대원제약|구내식당|케이스타/.test(u)) return;
       const base = normUnit(u.replace(/\(.*$/, '').trim()), known = Names.unitMap.has(base) || !!(op.id && Hist.byId.has(op.id)) || /샘플|품평회/.test(u);
       if (WORDS.test(u) || !known) f.unit = u + '(로스)';
     });
@@ -1629,9 +1629,10 @@ const inRowsOf = p => p.lotRows && p.lotRows.length ? p.rows.concat(p.lotRows) :
 const inEntries = p => { const t = D.today(), out = []; p.rows.forEach(o => { if (o.inQty && ACTUAL_IN.has(o.inSt)) out.push(o); (p.lotRows || []).forEach(l => { if (l.synth === o && ACTUAL_IN.has(l.inSt) && !(l.inDate > t)) out.push(l); }); }); return out; };
 const ACTUAL_OUT = { has: () => true };
 const EXPIRED_UNIT = '납품기한 초과';
+const AUTO_EXP_FROM = '2026-12-22';   // 이 날짜 이후에 납품(소비)기한이 되는 재고부터 기한이 지나면 재고수불대장에 (로스) 줄로 자동 기록한다 (그 전에 이미 지난 재고는 기존 방식 그대로)
 const NON_MILITARY = /아인병원|서울우유|프레쉬쿡|대원제약|구내식당|케이스타/;   // 군 부대가 아닌 납품처 (손익·거래명세서에서 통째로 뺀다)
 const EXPIRED_OUT = '납품기한 초과출고';   // 물류관리 납품기한 초과 탭에서 실제로 출고처리한 줄의 부대칸 표시
-const isExp = o => String(o.unit || '').startsWith(EXPIRED_UNIT);
+const isExp = o => /^(납품|소비)기한 초과/.test(String(o.unit || ''));
 const isExpOut = o => String(o.unit || '').startsWith(EXPIRED_OUT);
 const isLossRow = o => /\(로스\)\s*$/.test(String(o.unit || ''));   // 부대칸 끝에 (로스): 사용자가 폐기·로스로 확정한 줄 (재고에서 제외하고, 홈 납품기한 초과 목록에서 현황만 본다)
 const isExpHeld = o => isExp(o) && !isExpOut(o);   // 시트에 '납품기한 초과'로 적어 재고를 0으로 뺐지만 실제로는 들고 있는 재고   // 납품기한 초과 출고 줄: 부대칸이 '납품기한 초과' 또는 '납품기한 초과(출고처/출고자)'   // 납품기한 초과 처리로 넣은 출고 줄의 부대칸 표시
@@ -1837,7 +1838,7 @@ const App = {
     if (!errs.length) Sync.shownSig = null;   // 새로 불러온 데이터 기준으로 누락 팝업을 다시 띄운다
     App.refreshViews();
     App.applyPrices();
-    if (!errs.length && !Sync.autoDone) { Sync.autoDone = true; Sync.run(true).catch(() => {}); }   // 불러온 직후 두 시트를 자동으로 맞춘다 (화면을 연 뒤 1회)
+    if (!errs.length && !Sync.autoDone) { Sync.autoDone = true; Sync.run(true).catch(() => {}).then(() => Sync.expire()).catch(() => {}); }   // 불러온 직후 두 시트를 자동으로 맞추고, 기한이 지난 재고를 (로스) 줄로 기록한다 (화면을 연 뒤 1회)
   },
   async fetchBoot(y, force) {
     App._pricesP = Promise.all([Api.get('hist', { action: 'read', sheet: '매입가' }).catch(() => null), Api.get('hist', { action: 'read', sheet: '단가이력' }).catch(() => null), Api.get('hist', { action: 'read', sheet: '부대별정보' }).catch(() => null)]);   // 매입가·단가이력·부대별정보(지역·창고)는 기다리지 않고 따로 받는다 (탭이 없거나 실패해도 나머지는 정상 동작)
@@ -4337,7 +4338,35 @@ const Sync = {
     if (auto && !ok && !fail.length) return;
     toast(`${auto ? '자동 연동: ' : ''}재고수불대장 ${ok}건 반영${fail.length ? `\n실패 ${fail.length}건: ${fail.slice(0, 3).join(' / ')}` : ''}`, 8000);
     if (ok) Alerts.add('재고수불대장 맞춤', `자동화시스템과 비교해 추가 ${pl.add}건 · 연결 ${pl.link}건 · 확정량 수정 ${pl.fix}건을 반영했습니다${auto ? ' (자동)' : ''}`);
-  }
+  },
+  // 납품기한(없으면 소비기한)이 지난 재고를 재고수불대장에 '납품기한 초과(로스)' / '소비기한 초과(로스)' 줄로 자동 기록해 현재고에서 뺀다. 뺀 재고는 홈 탭 납품기한 초과 카드에서 따로 본다
+  expireOps() {
+    const t = D.today(), ops = [];
+    LedgerData.standard().forEach(p => (p.lots || []).forEach(l => {
+      const byDl = !!l.deadline, dl = l.deadline || (D.isIso(l.expiry) ? l.expiry : '');
+      if (!dl || dl < AUTO_EXP_FROM || dl >= t || !(l.remain > 0)) return;
+      const date = D.add(dl, 1), unit = (byDl ? '납품기한 초과' : '소비기한 초과') + '(로스)';
+      if (p.rows.some(o => o.outDate === date && o.unit === unit && o.outTotal === l.remain)) return;   // 이미 기록된 줄은 다시 넣지 않는다
+      ops.push({ op: 'insert', sheet: p.sheet, name: p.name, company: p.company, status: '출고완료', sorted: true, fields: { outDate: date, outMain: l.remain, unit }, _t: `${p.name} ${fmtN(l.remain)}개` });
+    }));
+    return ops;
+  },
+  async expire() {
+    if (Sync.busy || Sync.expBusy || !LedgerData.raw || Ledger.year) return;
+    const ops = Sync.expireOps(); if (!ops.length) return;
+    Sync.expBusy = true; let ok = 0; const fail = [];
+    try {
+      for (let i = 0; i < ops.length; i += 25) {
+        const res = await Api.post('ledger', { action: 'ledgerSave', ops: ops.slice(i, i + 25).map(({ _t, ...o }) => o) });
+        res.results.forEach((r, j) => { if (r.ok) ok++; else fail.push(ops[i + j]._t + ': ' + r.reason); });
+        App.applyPatch(res.patch);
+      }
+    } catch (e) { fail.push(e.message); }
+    finally { Sync.expBusy = false; }
+    await App.reloadLedger(); App.refreshViews();
+    if (ok) { toast(`기한이 지난 재고 ${ok}건을 재고수불대장에 기록하고 현재고에서 뺐습니다${fail.length ? `\n실패 ${fail.length}건: ${fail.slice(0, 3).join(' / ')}` : ''}`, 8000); Alerts.add('납품기한 초과 기록', `기한이 지난 재고 ${ok}건을 (로스) 줄로 기록했습니다 (자동): ${ops.slice(0, 4).map(x => x._t).join(' / ')}`); }
+    else if (fail.length) toast('기한 초과 기록 실패: ' + fail.slice(0, 3).join(' / '), 8000);
+  },
 };
 
 const Logi = {
