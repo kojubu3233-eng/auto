@@ -3597,7 +3597,7 @@ const Ledger = {
       const d = dateOf(o);
       if (from && d && d < from) { if (o.stock !== '') carry = o.stock; return; }
       if (to && d && d > to) return;
-      if (isExp(o)) return;   // 납품기한 초과(시트에서 뺀 건·초과출고)는 재고수불대장에 보이지 않고 홈·물류관리에서만 본다
+      if (isExp(o) && !isLossRow(o)) return;   // 납품기한 초과 중 (로스)로 확정해 뺀 줄은 표에 보여 재고 숫자가 이어지게 하고, 그 외 초과 줄은 홈·물류관리에서만 본다
       shown.push({ o, run: o.stock, counted: o.stock !== '' });
     });
     // 납품일 오름차순 (납품일이 없는 줄은 입고일, 둘 다 없으면 바로 위 줄의 날짜를 따른다). 날짜를 고치거나 줄을 추가해도 이 순서로 보인다
@@ -3730,6 +3730,7 @@ const Ledger = {
       return;
     }
     if (e.target.closest('input,label,button')) return;
+    if (isExp(item.o)) return toast('납품기한 초과(로스) 줄은 여기서 수정하지 않습니다. 홈 탭 납품기한 초과에서 관리하세요');
     Ledger.editing = item.o; Ledger.recoKey = Ledger.rowKey(item.o); Ledger.renderDetail();
   },
   // 수정 줄의 입고 입력값 (납품 줄에 입고를 함께 적는다: 입고일·수량·소비기한, 비우면 입고 정보와 입고 상태를 지운다)
